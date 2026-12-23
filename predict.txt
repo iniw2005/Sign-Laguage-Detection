@@ -1,0 +1,87 @@
+ additional code 
+import cv2
+import numpy as np
+import time
+import joblib
+import os
+
+# Check if model exists
+if not os.path.exists("model/sign_model.pkl"):
+    print("Error: Model not found! Please run train.py first.")
+    print("Command: python train.py")
+    exit(1)
+
+model = joblib.load("model/sign_model.pkl")
+model.n_jobs = -1  # Use all available cores for prediction
+last_add_time = 0
+cooldown = 1.5
+word=""
+labels = joblib.load("model/labels.pkl")
+
+cap = cv2.VideoCapture(0)
+
+sentence = ""
+prev_char = ""
+last_time = time.time()
+
+# Simple hand region detection (using color)
+# Skin color range for hand detection
+lower_skin = np.array([0, 20, 70], dtype=np.uint8)
+upper_skin = np.array([20, 255, 255], dtype=np.uint8)
+
+while True:
+    ret, frame = cap.read()
+    if not ret:
+        break
+    frame = cv2.flip(frame, 1)
+
+    # Convert to HSV for skin detection
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    mask = cv2.inRange(hsv, lower_skin, upper_skin)
+    
+    # Find contours (hand regions)
+    contours, _ = cv2.findContours(mask, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
+
+    if contours:
+        # Get largest contour (hand)
+        largest_contour = max(contours, key=cv2.contourArea)
+        x, y, w, h = cv2.boundingRect(largest_contour)
+        
+        if w > 50 and h > 50:  # Minimum size
+            # Extract region
+            roi = frame[y:y+h, x:x+w]
+            roi = cv2.resize(roi, (64, 64))
+            roi = roi.astype('float32') / 255.0
+            roi_flat = roi.flatten().reshape(1, -1)
+
+            # Predict
+            pred = model.predict(roi_flat)
+            char = labels[int(pred[0])]
+
+            # Word formation logic
+            current_time = time.time()
+            if char == prev_char and (current_time - last_time) > 1:
+                sentence += char
+                last_time = current_time
+
+            prev_char = char
+
+            # Draw rectangle and label
+            cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 255, 0), 2)
+            cv2.putText(frame, f"Letter: {char}", (10, 50),
+                        cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+
+    cv2.putText(frame, f"Word: {sentence}", (10, 100),
+                cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
+
+    cv2.imshow("Sign Language Detection", frame)
+
+    key = cv2.waitKey(1)
+
+    if key == 27:  # ESC to quit
+        break
+    elif key == ord('c'):  # Clear word
+        sentence = ""
+
+cap.release()
+cv2.destroyAllWindows()
